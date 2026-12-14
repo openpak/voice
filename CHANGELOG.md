@@ -2,6 +2,10 @@
 
 `git log` stays the source of truth; this file is the readable summary.
 
+## v0.1.4 — 2026-12-14
+
+- Handle termination during service restarts. Allow active requests up to six seconds to finish. Long-lived connections can close at the deadline.
+
 ## v0.1.2 — 2026-11-04
 
 - Uses `github.com/openpak/account-api` instead of the vendored accountpb copy

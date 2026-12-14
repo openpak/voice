@@ -83,13 +83,8 @@ func run() error {
 	}
 	gs := grpc.NewServer(grpc.UnaryInterceptor(api.Unary()), grpc.StreamInterceptor(api.Stream()))
 	voicev1.RegisterVoiceServer(gs, api)
-	go func() {
-		log.Printf("voice: grpc on %s (adapters: %d)", lis.Addr(), len(keys))
-		if err := gs.Serve(lis); err != nil {
-			log.Printf("voice: grpc: %v", err)
-			stop()
-		}
-	}()
+	errs := make(chan error, 2)
+	go func() { errs <- gs.Serve(lis) }()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
@@ -98,17 +93,15 @@ func run() error {
 		fmt.Fprintf(w, "voice_sessions_live %d\nvoice_participants_live %d\n", s, p)
 	})
 	hs := &http.Server{Addr: env("VOICE_HTTP_ADDR", "127.0.0.1:20160"), Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	go func() {
-		log.Printf("voice: http on %s", hs.Addr)
-		if err := hs.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Printf("voice: http: %v", err)
-			stop()
-		}
-	}()
+	log.Printf("listening: grpc=%s http=%s", lis.Addr(), hs.Addr)
+	go func() { errs <- hs.ListenAndServe() }()
+	select {
+	case err := <-errs:
+		return err
+	case <-ctx.Done():
+	}
+	stop()
 
-	<-ctx.Done()
-	gs.GracefulStop()
-	sd, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	return hs.Shutdown(sd)
+	drain(6*time.Second, gs, hs)
+	return nil
 }
